@@ -58,6 +58,11 @@ def load_food_catalog(path=FOOD_CATALOG_PATH):
             raise ValueError(f"Food item {item.get('id')} is missing {sorted(missing)}")
         if item["resourceType"] is not None and item["resourceType"] not in FOOD_RESOURCE_TYPES:
             raise ValueError(f"Food item {item['id']} has unknown resourceType {item['resourceType']!r}")
+        requires = item.get("requires")
+        if requires is not None and not (
+            isinstance(requires, list) and requires and all(isinstance(w, str) and w == w.casefold() for w in requires)
+        ):
+            raise ValueError(f"Food item {item['id']} needs requires to be a list of lowercase words")
     return catalog
 
 
@@ -106,7 +111,13 @@ class FoodClassifier:
             best = alias_match
             confidence = 1.0
         else:
-            scores = self._scores(name)
+            # An item with "requires" only competes when one of those words is typed,
+            # so "chicken breast" can't land on canned chicken.
+            words = set(normalized_name.split())
+            scores = [
+                -1.0 if item.get("requires") and not words & set(item["requires"]) else score
+                for score, item in zip(self._scores(name), self.catalog)
+            ]
             best = max(range(len(scores)), key=scores.__getitem__)
             confidence = round(float(scores[best]), 3)
 

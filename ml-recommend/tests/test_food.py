@@ -99,3 +99,12 @@ def test_typos_still_match_with_tfidf(tfidf):
 
 def test_empty_name_after_parsing_gets_no_guess(tfidf):
     assert tfidf.classify("12 oz")["matched"] is False
+
+
+# Canned, frozen and pet versions of a food only match when the input says so:
+# "chicken breast" is raw chicken, not shelf-stable canned chicken.
+@pytest.mark.parametrize("text", ["2 lb chicken breast", "2 bags of jasmine rice", "freeze dried food"])
+def test_form_specific_items_need_their_word(tfidf, semantic, text):
+    for classifier in (tfidf, semantic):
+        result = classifier.classify(text)
+        assert result.get("match", {}).get("id") not in {"canned-chicken", "frozen-rice", "freeze-dried-pet-food"}
