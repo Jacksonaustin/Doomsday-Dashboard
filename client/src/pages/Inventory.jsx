@@ -8,8 +8,9 @@ import {
   loadOfflineCollection,
   updateLocalItem,
 } from '../services/offlineData.js'
-import { parseBulkInventory } from '../utils/parseBulkInventory.js'
+import { classifierText, parseBulkInventory } from '../utils/parseBulkInventory.js'
 import { classifySupply } from '../utils/classifySupply.js'
+import { findMatchingItem, mergeDuplicates, mergedItemData } from '../utils/inventoryMatching.js'
 import api from '../services/api.js'
 
 const CATEGORIES = [
@@ -28,6 +29,8 @@ const CATEGORY_RESOURCES = {
   liquid: [
     { value: 'water', label: 'Water', units: ['gallons', 'liters', 'fluid_ounces'] },
     { value: 'drink', label: 'Shelf-stable drink', units: ['gallons', 'liters', 'fluid_ounces'] },
+    // Water gear (filters, purification tablets, storage containers). Doesn't count as water.
+    { value: 'other', label: 'Other', units: ['pieces'] },
   ],
   food: [
     { value: 'meal', label: 'Meals', units: ['meals'] },
@@ -74,6 +77,34 @@ const INITIAL_FORM = {
 
 function categoryLabel(value) {
   return CATEGORIES.find((category) => category.value === value)?.label || 'Other'
+}
+
+function capitalize(text) {
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+// The item a Smart Add preview row would save, for spotting duplicates.
+// null while the row still needs a category.
+function rowData(row) {
+  return row.suggestion ? { name: row.name, ...row.suggestion } : null
+}
+
+// Tells the user a preview row will be added to an item they already have.
+function MergeNote({ row, items }) {
+  const data = rowData(row)
+  const existing = data && findMatchingItem(items, data)
+  if (!existing) return null
+
+  const added = Number(row.quantity)
+  const total = row.quantity !== '' && Number.isFinite(added)
+    ? ` (${existing.quantity} → ${mergedItemData(existing, added).quantity})`
+    : ''
+
+  return (
+    <p className="mt-1 text-xs text-[#b6db8a]">
+      Adds to your existing {existing.name}{total}.
+    </p>
+  )
 }
 
 function getErrorMessage(error) {
@@ -320,36 +351,35 @@ function removeBulkItem(index) {
       setFormError('')
 
       const preview = await Promise.all(
-        parsed.map(async (item) => {
+        parsed.map(async (row) => {
           // First, try our JavaScript rules for regular supplies.
-          const supplyMatch = classifySupply(item.name)
+          const supplyMatch = classifySupply(row)
 
           if (supplyMatch) {
-            return { ...item, suggestion: supplyMatch }
+            return { originalText: row.originalText, ...supplyMatch }
           }
 
           // If no supply rule matched, ask the existing food AI.
           try {
             const response = await api.post('/inventory/classify', {
-              name: item.originalText,
+              name: classifierText(row),
             })
 
             const result = response.data?.data
+            const suggestion = result?.suggestion
 
-            if (
-              result?.matched &&
-              ['meal', 'infant_food', 'pet_food'].includes(result.resourceType)
-            ) {
-              const resource = CATEGORY_RESOURCES.food.find(
-                (option) => option.value === result.resourceType
-              )
-
+            if (suggestion?.category === 'food') {
               return {
-                ...item,
+                originalText: row.originalText,
+                // The catalog's name, so "canned soup" and "Canned Soup" are one item.
+                name: result.match?.name ?? capitalize(row.name),
+                // Meals come from the classifier's estimate. Days, and amounts given as a
+                // weight like "20 lbs", are left blank for the user to fill in.
+                quantity: suggestion.quantity ?? '',
                 suggestion: {
-                  category: 'food',
-                  resourceType: resource.value,
-                  unit: resource.units[0],
+                  category: suggestion.category,
+                  resourceType: suggestion.resourceType,
+                  unit: suggestion.unit,
                 },
               }
             }
@@ -358,12 +388,57 @@ function removeBulkItem(index) {
           }
 
           // Unknown items stay available for manual review.
-          return { ...item, suggestion: null }
+          return {
+            originalText: row.originalText,
+            name: capitalize(row.name),
+            quantity: row.count ?? 1,
+            suggestion: null,
+          }
         })
       )
 
-      setBulkPreview(preview)
+      setBulkPreview(mergeDuplicates(preview, rowData))
     }
+
+  // Adds to the matching inventory item if there is one, so the same supply
+  // isn't listed twice. Otherwise creates a new item. With rename, the matched
+  // item takes the new name (Smart Add's standard names replace older ones).
+  async function addOrMergeItem(data, { rename = false } = {}) {
+    const existing = findMatchingItem(items, data)
+
+    if (!existing) {
+      return { item: await createLocalItem(user.id, 'inventory', data), merged: false }
+    }
+
+    const item = await updateLocalItem(
+      user.id,
+      'inventory',
+      existing,
+      mergedItemData(existing, data.quantity, rename ? data.name : existing.name)
+    )
+    return { item, merged: true }
+  }
+
+  // Puts saved items into the list: merged ones replace their old row, new ones go first.
+  function showSavedItems(saved) {
+    const updated = new Map(
+      saved.filter(({ merged }) => merged).map(({ item }) => [item.id, item])
+    )
+
+    setItems((current) => [
+      ...saved.filter(({ merged }) => !merged).map(({ item }) => item),
+      ...current.map((item) => updated.get(item.id) ?? item),
+    ])
+  }
+
+  function savedNotice(saved) {
+    const added = saved.filter(({ merged }) => !merged).length
+    const updated = saved.length - added
+    return [
+      added > 0 ? `${added} item(s) added` : null,
+      updated > 0 ? `${updated} existing item(s) updated` : null,
+    ].filter(Boolean).join(', ') + '.'
+  }
 
 
 
@@ -411,7 +486,11 @@ async function handleBulkSave() {
     return
   }
 
-  const itemsToSave = bulkPreview.map((item) => ({
+  // Rows edited into the same item since the preview (say, two "Flashlight" rows)
+  // become one, so they don't race to update the same inventory item.
+  const rows = mergeDuplicates(bulkPreview, rowData)
+
+  const itemsToSave = rows.map((item) => ({
     name: item.name.trim(),
     quantity: Number(item.quantity),
     category: item.suggestion.category,
@@ -448,28 +527,28 @@ async function handleBulkSave() {
 
   try {
     const results = await Promise.allSettled(
-      itemsToSave.map((item) => createLocalItem(user.id, 'inventory', item))
+      itemsToSave.map((item) => addOrMergeItem(item, { rename: true }))
     )
 
-    const savedItems = results.flatMap((result) =>
+    const saved = results.flatMap((result) =>
       result.status === 'fulfilled' ? [result.value] : []
     )
 
-    const failedItems = bulkPreview.filter(
+    const failedItems = rows.filter(
       (_, index) => results[index].status === 'rejected'
     )
 
-    setItems((current) => [...savedItems, ...current])
+    showSavedItems(saved)
 
     if (failedItems.length > 0) {
       setBulkPreview(failedItems)
       setFormError(
-        `${savedItems.length} saved, ${failedItems.length} failed. Retry the remaining items.`
+        `${saved.length} saved, ${failedItems.length} failed. Retry the remaining items.`
       )
       return
     }
 
-    setNotice(`${savedItems.length} inventory item(s) added.`)
+    setNotice(savedNotice(saved))
     setBulkPreview([])
     setBulkText('')
     setIsModalOpen(false)
@@ -526,16 +605,16 @@ async function handleBulkSave() {
 
     setNotice('Inventory item updated.')
   } else {
-    const itemsToSave = [
+    const itemsToSave = mergeDuplicates([
       ...pendingItems,
       ...(hasCurrentItem ? [itemData] : []),
-    ]
+    ])
 
     const results = await Promise.allSettled(
-      itemsToSave.map((item) => createLocalItem(user.id, 'inventory', item))
+      itemsToSave.map((item) => addOrMergeItem(item))
     )
 
-    const savedItems = results.flatMap((result) =>
+    const saved = results.flatMap((result) =>
       result.status === 'fulfilled' ? [result.value] : []
     )
 
@@ -543,20 +622,20 @@ async function handleBulkSave() {
       (_, index) => results[index].status === 'rejected'
     )
 
-    setItems((current) => [...savedItems, ...current])
+    showSavedItems(saved)
 
     if (failedItems.length > 0) {
       setPendingItems(failedItems)
       setForm((current) => ({ ...current, name: '', quantity: '1' }))
       setFormError(
-        `${savedItems.length} saved, ${failedItems.length} failed. Try saving the remaining items again.`
+        `${saved.length} saved, ${failedItems.length} failed. Try saving the remaining items again.`
       )
 
       return
     }
 
     setPendingItems([])
-    setNotice(`${savedItems.length} inventory item(s) added.`)
+    setNotice(savedNotice(saved))
   }
 
   setIsModalOpen(false)
@@ -878,6 +957,18 @@ async function handleBulkSave() {
                         />
                       </div>
                     </div>
+
+                    <p className="mt-2 text-xs text-[#b5c6b7]">
+                      You typed: {item.originalText}
+                    </p>
+
+                    {item.suggestion && item.quantity === '' && (
+                      <p className="mt-1 text-xs text-[#f4c27a]">
+                        Enter how many {UNIT_LABELS[item.suggestion.unit].toLowerCase()} this is.
+                      </p>
+                    )}
+
+                    <MergeNote row={item} items={items} />
 
 
                   <div className="mt-3">
