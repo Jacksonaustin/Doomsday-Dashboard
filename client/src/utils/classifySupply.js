@@ -25,7 +25,8 @@ const SUPPLY_RULES = [
     resourceType: 'other',
   },
   {
-    pattern: /\bwater\b(?![\s-]+(?:heaters?|proof|resistant|shoes?|guns?))/i,
+    // Plain water only: skips drinks like coconut or tonic water, and things like water balloons.
+    pattern: /(?<!\b(?:coconut|tonic|rose|vitamin|flavou?red|sparkling|seltzer|soda|salt)[\s-]*)\bwater\b(?![\s-]+(?:heaters?|proof|resistant|shoes?|guns?|balloons?|beds?|parks?|toys?|colou?rs?|paints?))/i,
     name: 'Drinking water',
     category: 'liquid',
     resourceType: 'water',
