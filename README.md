@@ -165,7 +165,7 @@ The FastAPI service is in `ml-recommend/`. The first start downloads the
 ```bash
 cd ml-recommend
 python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install -r requirements-dev.txt   # the service plus pytest; the Docker image uses requirements.txt
 .venv/bin/uvicorn app.main:app --port 8000
 ```
 
