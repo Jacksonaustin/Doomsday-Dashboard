@@ -44,9 +44,10 @@ function toSuggestion(data) {
     resourceType: data.resourceType,
     category: type.category,
     unit: type.baseUnit,
-    // Meals can be worked out from "6 cans". Infant and pet food are counted in
-    // days, which the user has to judge, so leave that blank.
-    quantity: type.baseUnit === 'meals' ? data.estimatedMeals ?? data.quantity ?? null : null,
+    // Meals can be worked out from "6 cans" when the catalog knows meals per can.
+    // Otherwise (cooking oil, yeast, onions) the count isn't a meal count, and infant
+    // and pet food are counted in days, so the user fills those in.
+    quantity: type.baseUnit === 'meals' ? data.estimatedMeals ?? null : null,
     expiresInDays: data.shelfLifeDays ?? null
   };
 }
