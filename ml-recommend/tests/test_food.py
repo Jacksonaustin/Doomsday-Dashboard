@@ -108,3 +108,10 @@ def test_form_specific_items_need_their_word(tfidf, semantic, text):
     for classifier in (tfidf, semantic):
         result = classifier.classify(text)
         assert result.get("match", {}).get("id") not in {"canned-chicken", "frozen-rice", "freeze-dried-pet-food"}
+
+
+# "cans" lets canned chicken compete, so broth must still win when it's in a can.
+@pytest.mark.parametrize("text", ["10 cans chicken broth", "4 cans of beef broth"])
+def test_canned_broth_is_broth(tfidf, semantic, text):
+    for classifier in (tfidf, semantic):
+        assert classifier.classify(text)["match"]["id"] == "canned-broth"
