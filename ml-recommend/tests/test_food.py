@@ -115,3 +115,10 @@ def test_form_specific_items_need_their_word(tfidf, semantic, text):
 def test_canned_broth_is_broth(tfidf, semantic, text):
     for classifier in (tfidf, semantic):
         assert classifier.classify(text)["match"]["id"] == "canned-broth"
+
+
+# Ready-to-eat pouches are meals, so the count becomes a meal estimate. Ingredients
+# like cooking oil have none, so the user fills it in.
+def test_meal_items_estimate_meals_but_ingredients_dont(tfidf):
+    assert tfidf.classify("4 Tasty Bite Bombay Potatoes")["estimatedMeals"] == 4
+    assert tfidf.classify("2 Bertolli Extra Virgin Olive Oil")["estimatedMeals"] is None
