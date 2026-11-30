@@ -1,0 +1,4 @@
+# Everything the service needs, plus the test tools (kept out of the Docker image).
+-r requirements.txt
+pytest==9.2.0
+httpx==0.28.1

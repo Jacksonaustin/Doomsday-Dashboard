@@ -92,6 +92,15 @@ test('infant and pet food leave the day count to the user', async () => {
   assert.equal(body.data.suggestion.quantity, null);
 });
 
+test('a food with no meal estimate leaves the meal count to the user', async () => {
+  // "2 bottles cooking oil" is 2 bottles, not 2 meals.
+  aiResponse.body.data = { ...SOUP, quantity: 2, mealsPerUnit: null, estimatedMeals: null };
+  const body = await (await classify({ name: '2 bottles cooking oil' })).json();
+
+  assert.equal(body.data.suggestion.unit, 'meals');
+  assert.equal(body.data.suggestion.quantity, null);
+});
+
 test('an unrecognized item has no suggestion', async () => {
   aiResponse.body.data = { matched: false, method: 'semantic', quantity: null, confidence: 0.2 };
   const body = await (await classify({ name: 'dog leash' })).json();

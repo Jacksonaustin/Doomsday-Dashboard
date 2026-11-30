@@ -108,3 +108,17 @@ def test_form_specific_items_need_their_word(tfidf, semantic, text):
     for classifier in (tfidf, semantic):
         result = classifier.classify(text)
         assert result.get("match", {}).get("id") not in {"canned-chicken", "frozen-rice", "freeze-dried-pet-food"}
+
+
+# "cans" lets canned chicken compete, so broth must still win when it's in a can.
+@pytest.mark.parametrize("text", ["10 cans chicken broth", "4 cans of beef broth"])
+def test_canned_broth_is_broth(tfidf, semantic, text):
+    for classifier in (tfidf, semantic):
+        assert classifier.classify(text)["match"]["id"] == "canned-broth"
+
+
+# Ready-to-eat pouches are meals, so the count becomes a meal estimate. Ingredients
+# like cooking oil have none, so the user fills it in.
+def test_meal_items_estimate_meals_but_ingredients_dont(tfidf):
+    assert tfidf.classify("4 Tasty Bite Bombay Potatoes")["estimatedMeals"] == 4
+    assert tfidf.classify("2 Bertolli Extra Virgin Olive Oil")["estimatedMeals"] is None

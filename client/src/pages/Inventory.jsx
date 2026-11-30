@@ -496,8 +496,9 @@ async function handleBulkSave() {
     category: item.suggestion.category,
     resourceType: item.suggestion.resourceType,
     unit: item.suggestion.unit,
+    // Same default as Manual Add, so a drink counts toward drinking water either way.
     ...(item.suggestion.resourceType === 'drink'
-      ? { shelfStable: item.shelfStable ?? false }
+      ? { shelfStable: item.shelfStable ?? true }
       : {}),
   }))
 
